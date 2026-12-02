@@ -1,0 +1,50 @@
+# Nginx reverse proxy. The official nginx image runs envsubst on *.template at startup and
+# replaces ONLY variables that exist in its environment (here ${DOMAIN}); nginx variables such as
+# $host or $remote_addr are left untouched.
+
+# Port 80: Let's Encrypt renewal challenge, everything else is redirected to HTTPS
+server {
+    listen 80;
+    listen [::]:80;
+    server_name ${DOMAIN};
+
+    location /.well-known/acme-challenge/ {
+        root /var/www/certbot;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+# Port 443: HTTPS, forwarded to the Spring Boot container
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    http2 on;
+    server_name ${DOMAIN};
+
+    ssl_certificate     /etc/letsencrypt/live/${DOMAIN}/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/${DOMAIN}/privkey.pem;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+
+    # Browsers only talk HTTPS to this domain from now on (1 year)
+    add_header Strict-Transport-Security "max-age=31536000" always;
+
+    # Nginx's default is 1 MB: court image uploads (max 5 MB) would fail with 413 before
+    # reaching Spring. A little above the app's limit, so the app's own 413 message is returned.
+    client_max_body_size 6m;
+
+    location / {
+        proxy_pass http://app:8080;
+        proxy_set_header Host              $host;
+        proxy_set_header X-Real-IP         $remote_addr;
+        # OVERWRITE with the real peer address instead of appending ($proxy_add_x_forwarded_for):
+        # Nginx is the first hop, so anything a client sent in this header is a lie and is dropped.
+        # Spring reads it (server.request.header.forwarded.strategy=web-server) for the login
+        # brute-force limits per IP.
+        proxy_set_header X-Forwarded-For   $remote_addr;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_read_timeout 60s;
+    }
+}

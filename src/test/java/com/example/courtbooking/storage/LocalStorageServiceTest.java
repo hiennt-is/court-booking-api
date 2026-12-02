@@ -20,7 +20,7 @@ class LocalStorageServiceTest {
 
     @BeforeEach
     void setUp() {
-        storage = new LocalStorageService(new StorageProperties(tempDir.toString()));
+        storage = new LocalStorageService(new StorageProperties(StorageProperties.Type.LOCAL, tempDir.toString(), null));
     }
 
     @Test

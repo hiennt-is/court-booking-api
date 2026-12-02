@@ -5,13 +5,14 @@ This REST API lets users book a court by time slot and guarantees that **two peo
 
 > Work in progress. Done: JWT auth, courts (CRUD, filters, image upload), bookings with
 > double-booking protection, async email notifications, auto-cancel of unconfirmed bookings,
-> Docker image, and 98 automated tests. Next: deployment on AWS (EC2, RDS, S3) with CI/CD.
+> Docker image, and 103 automated tests. Next: deployment on AWS (EC2, RDS, S3) with CI/CD.
 
-Code walkthrough (Vietnamese): [docs/CODEBASE_GUIDE.md](docs/CODEBASE_GUIDE.md)
+Code walkthrough (Vietnamese): [docs/CODEBASE_GUIDE.md](docs/CODEBASE_GUIDE.md) · AWS deployment guide: [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md)
 
 ## Tech stack
 Java 21 · Spring Boot 4 · Spring Security + JWT · Spring Data JPA · PostgreSQL · Flyway ·
-springdoc-openapi · JUnit 5 + Mockito + Testcontainers · Docker
+springdoc-openapi · JUnit 5 + Mockito + Testcontainers · Docker · Nginx · GitHub Actions ·
+AWS (EC2, RDS PostgreSQL, S3, IAM roles, SSM Parameter Store)
 
 ## Features
 - **Auth:** register, login, refresh token rotation, logout; roles USER and ADMIN; brute-force
@@ -110,7 +111,7 @@ users a proper answer.
 
 ## Tests
 ```bash
-./mvnw verify    # 98 tests; integration tests start their own PostgreSQL in Docker (Testcontainers)
+./mvnw verify    # 103 tests; integration tests start their own PostgreSQL in Docker (Testcontainers)
 ```
 
 | Kind | Examples |
@@ -120,3 +121,18 @@ users a proper answer.
 | Security-focused | `ImageTypeTest` (magic bytes), `LocalStorageServiceTest` (path traversal), `JwtServiceTest` (expired or forged tokens) |
 
 Docker must be running for the integration tests; `docker compose` does not need to be up.
+
+## Deployment (AWS)
+```
+Internet ─HTTPS─► Nginx (Let's Encrypt) ─► Spring Boot on EC2 ─► RDS PostgreSQL (private)
+                                                         └──────► S3 (private, presigned URLs)
+GitHub Actions ─OIDC─► IAM role ─SSM Run Command─► EC2 runs deploy/scripts/deploy.sh
+```
+- **No SSH port and no AWS access keys anywhere:** the server is reached with Session Manager,
+  GitHub Actions gets short-lived credentials through OIDC, and the app uses the EC2 instance role.
+- **Secrets** (DB password, JWT key, admin password) live in SSM Parameter Store as SecureString and
+  are loaded at deploy time; the `prod` profile refuses to start without them.
+- **Pipeline:** tests (incl. Testcontainers) → Docker image to GHCR (`sha-<commit>` and `latest`)
+  → deploy through SSM → HTTPS smoke test.
+
+Step-by-step setup: [docs/DEPLOY_AWS.md](docs/DEPLOY_AWS.md). Files: [deploy/](deploy), [.github/workflows/ci-cd.yml](.github/workflows/ci-cd.yml).

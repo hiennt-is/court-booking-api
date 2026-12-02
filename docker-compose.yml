@@ -49,6 +49,8 @@ services:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@123}
       MAIL_HOST: mail
       MAIL_PORT: 1025
+      MAIL_ENABLED: "true"     # prod profile disables mail by default; locally Mailpit catches it
+      STORAGE_TYPE: local      # prod profile defaults to S3; locally images go to a Docker volume
     ports:
       - "${APP_PORT:-8080}:8080"
     volumes:

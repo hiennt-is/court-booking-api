@@ -3,12 +3,23 @@
 # Secrets have NO default here. application.yml has convenient dev defaults (a known JWT key,
 # admin password Admin@123) that are public in the repository. If a production deploy forgot an
 # environment variable, the app would silently run with those: anyone could forge an ADMIN token.
-# Without a default, Spring fails at startup with "Could not resolve placeholder 'JWT_SECRET'".
-# Failing loudly is the safe behaviour.
+# Without a default, startup fails with a clear error. Failing loudly is the safe behaviour.
+# On EC2 these variables are loaded from SSM Parameter Store (deploy/scripts/load-env-from-ssm.sh).
+
+server:
+  # The app runs behind Nginx. Without this, request.getRemoteAddr() would be Nginx's IP for every
+  # user, so login brute-force limits per IP would lock everybody out at once. With web-server,
+  # Tomcat's RemoteIpValve reads X-Forwarded-For/-Proto, but only when the request comes from a
+  # private-network proxy (Nginx in the Docker network), so a client on the internet cannot fake
+  # its IP with that header. (Replaces server.forward-headers-strategy, deprecated in Boot 4.2.)
+  request:
+    header:
+      forwarded:
+        strategy: web-server
 
 spring:
   datasource:
-    url: ${DB_URL}
+    url: ${DB_URL}              # e.g. jdbc:postgresql://<rds-endpoint>:5432/court_booking?sslmode=require
     username: ${DB_USERNAME}
     password: ${DB_PASSWORD}
 
@@ -18,3 +29,11 @@ app:
   admin:
     email: ${ADMIN_EMAIL}
     password: ${ADMIN_PASSWORD}
+  storage:
+    type: ${STORAGE_TYPE:s3}
+    s3:
+      bucket: ${S3_BUCKET}
+      region: ${AWS_REGION}
+  mail:
+    # No SMTP server on AWS yet (Amazon SES needs domain verification), so emails are off by default.
+    enabled: ${MAIL_ENABLED:false}

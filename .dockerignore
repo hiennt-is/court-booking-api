@@ -13,3 +13,6 @@ docker-compose.yml
 Dockerfile
 README.md
 PLAN.md
+deploy/
+.github/
+docs/

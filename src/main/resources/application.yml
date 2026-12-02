@@ -64,6 +64,7 @@ app:
     pending-timeout: ${BOOKING_PENDING_TIMEOUT:15m}   # unconfirmed PENDING bookings are auto-cancelled
     expiry-check-interval: 1m
   mail:
+    enabled: ${MAIL_ENABLED:true}         # false = booking emails are skipped (no SMTP server)
     from: ${MAIL_FROM:no-reply@courtbooking.local}
   security:
     login:
@@ -73,8 +74,12 @@ app:
       window: 15m                        # failures are counted within this window
       lock-duration: 15m
   storage:
-    # Local folder for uploaded images (replaced by S3 in week 4).
+    type: ${STORAGE_TYPE:local}           # local (dev) | s3 (production, see application-prod.yml)
     local-dir: ${STORAGE_LOCAL_DIR:uploads}
+    s3:
+      bucket: ${S3_BUCKET:}
+      region: ${AWS_REGION:ap-southeast-1}
+      presign-ttl: 15m                    # how long an image URL handed to a browser stays valid
   admin:
     # Seeded on startup if no user with this email exists.
     email: ${ADMIN_EMAIL:admin@courtbooking.local}

@@ -4,7 +4,7 @@
 > chạy qua những class nào, và **vì sao** code được viết như vậy. Đọc lần lượt từ mục 1 đến mục 6 là đủ
 > để tự tin giải thích project khi phỏng vấn. Các mục sau dùng để tra cứu.
 >
-> Cập nhật: 2026-12-02 · Trạng thái: xong Tuần 1 đến Tuần 3 (98 test)
+> Cập nhật: 2026-12-02 · Trạng thái: xong Tuần 1 đến Tuần 3 (103 test)
 
 ---
 
@@ -109,9 +109,12 @@ new_web/
 ├── pom.xml                      Thư viện (Maven). Spring Boot 4.2 quản lý phiên bản
 ├── docker-compose.yml           Postgres + Mailpit cho dev; service "app" (profile app) chạy cả stack
 ├── Dockerfile                   Build image 2 giai đoạn (JDK build → JRE run), user không phải root
+├── deploy/                      Production trên EC2: docker-compose.prod.yml, nginx/, scripts/ (setup, deploy, SSM, HTTPS)
+├── .github/workflows/ci-cd.yml  CI/CD: test → build image (GHCR) → deploy qua SSM
 ├── PLAN.md                      Kế hoạch và tiến độ (chỉ ở máy local, không đưa lên Git)
 ├── README.md                    Giới thiệu cho nhà tuyển dụng
 ├── docs/CODEBASE_GUIDE.md       ← bạn đang đọc
+├── docs/DEPLOY_AWS.md           Hướng dẫn deploy AWS từng bước
 └── src/
     ├── main/
     │   ├── java/com/example/courtbooking/   (xem bảng dưới)
@@ -305,7 +308,7 @@ Giá = `pricePerHour × số giờ`. Giá được lưu luôn vào booking, nên
 
 ### 7.4. Lưu ảnh (`storage/`)
 - `StorageService` là **interface**. Bản hiện tại `LocalStorageService` lưu vào thư mục `uploads/`.
-  Tuần 4 viết thêm bản S3, `CourtService` không phải sửa.
+  `S3StorageService` dùng cho production (bucket private, ảnh phát qua **presigned URL** có hạn 15 phút, quyền lấy từ IAM role của EC2, không có access key). Biến `app.storage.type` (`local` hoặc `s3`) chọn bản nào được tạo (`@ConditionalOnProperty`), và `CourtService` không phải sửa gì.
 - **DB lưu key** (`courts/7/uuid.png`), **không lưu URL**. URL được tạo mỗi lần trả response, vì URL ký sẵn
   (presigned) của S3 sẽ hết hạn.
 - **Bảo mật:** kiểm tra **magic bytes** (vài byte đầu của file) thay vì tin `Content-Type` do client gửi.
@@ -468,7 +471,7 @@ Swagger UI: `/swagger-ui.html`
 
 ## 11. Test
 
-**98 test**, chạy bằng `./mvnw verify` trong khoảng 30 giây. Chỉ cần Docker đang chạy (Testcontainers tự bật Postgres),
+**103 test**, chạy bằng `./mvnw verify` trong khoảng 30 giây. Chỉ cần Docker đang chạy (Testcontainers tự bật Postgres),
 **không cần** `docker compose up`.
 
 ```
@@ -492,6 +495,8 @@ Swagger UI: `/swagger-ui.html`
 | `CourtServiceTest` | Xóa hoặc thu hẹp giờ khi còn booking thì 409, dùng đúng khóa sân |
 | `GlobalExceptionHandlerTest` | Các lỗi hiếm (constraint, deadlock, optimistic lock) đều trả 409 |
 | `ImageTypeTest`, `LocalStorageServiceTest` | File giả dạng ảnh bị chặn, path traversal bị chặn |
+| `S3StorageServiceTest`, `StorageSelectionIntegrationTest` | Upload và xóa đúng bucket và key; presigned URL có hạn 15 phút và có chữ ký, không lộ secret (không cần tài khoản AWS); `type=s3` thì chỉ có bean S3 được tạo |
+| `ForwardedClientIpIntegrationTest` | Chạy Tomcat thật: sau proxy, giới hạn đăng nhập dùng IP thật từ `X-Forwarded-For`. Đặt sai cấu hình thì test fail, mọi người dùng bị khóa chung |
 | `JwtServiceTest` | Token hết hạn, giả mạo, secret thiếu hoặc quá ngắn |
 
 **Kỹ thuật cần nhớ:**

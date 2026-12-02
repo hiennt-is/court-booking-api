@@ -1,0 +1,139 @@
+# CI/CD
+#   every push / pull request : run all tests (unit + Testcontainers integration)
+#   push to main              : + build the Docker image and push it to GitHub Container Registry
+#                               + deploy it to EC2 (only once repository variable DEPLOY_ENABLED=true)
+#
+# Deployment has NO SSH port open and NO long-lived AWS keys in GitHub:
+#   GitHub OIDC token ──► AWS STS: temporary credentials for one IAM role (valid ~1 hour)
+#   ──► SSM Run Command ──► the SSM agent on EC2 runs deploy/scripts/deploy.sh
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: false        # never cancel a deployment halfway
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: "21"
+          cache: maven
+
+      # Testcontainers starts PostgreSQL in the runner's Docker, nothing else to set up
+      - name: Build and test
+        run: ./mvnw -B verify
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: surefire-reports
+          path: target/surefire-reports/
+
+  image:
+    name: Build and push image
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write              # push to ghcr.io with the built-in GITHUB_TOKEN
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Short commit tag
+        id: tag
+        run: echo "tag=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=${{ steps.tag.outputs.tag }}
+            type=raw,value=latest
+
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+  deploy:
+    name: Deploy to EC2
+    needs: image
+    # Switched on in GitHub: Settings > Secrets and variables > Actions > Variables > DEPLOY_ENABLED=true
+    if: vars.DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write              # lets the job request a GitHub OIDC token for AWS
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ vars.AWS_REGION }}
+
+      - name: Run deploy.sh on EC2 through SSM
+        env:
+          INSTANCE_ID: ${{ vars.EC2_INSTANCE_ID }}
+          TAG: ${{ needs.image.outputs.tag }}
+        run: |
+          set -euo pipefail
+          CMD="sudo -iu ec2-user bash -c 'cd ~/court-booking-api && git pull --ff-only && deploy/scripts/deploy.sh ${TAG}'"
+          jq -n --arg c "$CMD" '{commands: [$c], executionTimeout: ["900"]}' > params.json
+
+          COMMAND_ID=$(aws ssm send-command \
+            --instance-ids "$INSTANCE_ID" \
+            --document-name AWS-RunShellScript \
+            --comment "deploy ${TAG}" \
+            --parameters file://params.json \
+            --query Command.CommandId --output text)
+          echo "SSM command: $COMMAND_ID"
+
+          for _ in $(seq 1 90); do      # up to ~15 minutes
+            STATUS=$(aws ssm get-command-invocation --command-id "$COMMAND_ID" \
+              --instance-id "$INSTANCE_ID" --query Status --output text 2>/dev/null || echo Pending)
+            case "$STATUS" in
+              Pending|InProgress|Delayed) sleep 10 ;;
+              *) break ;;
+            esac
+          done
+
+          aws ssm get-command-invocation --command-id "$COMMAND_ID" --instance-id "$INSTANCE_ID" \
+            --query '[StandardOutputContent, StandardErrorContent]' --output text
+          echo "Final status: $STATUS"
+          [ "$STATUS" = "Success" ]
+
+      - name: Smoke test over HTTPS
+        run: curl -fsS --retry 5 --retry-delay 5 "https://${{ vars.DOMAIN }}/actuator/health" | grep '"UP"'

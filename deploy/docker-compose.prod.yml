@@ -1,0 +1,54 @@
+# Production stack on EC2. Database = Amazon RDS, images = Amazon S3, so only two containers here.
+#
+#   Internet ──443──► nginx (HTTPS, Let's Encrypt) ──8080──► app (Spring Boot)
+#                                                              ├──► RDS PostgreSQL (private)
+#                                                              └──► S3 (via the EC2 IAM role)
+#
+# Configuration comes from ./.env, written by scripts/load-env-from-ssm.sh from SSM Parameter
+# Store. It holds secrets, so it is never committed (see .gitignore). Normally started by
+# scripts/deploy.sh, not by hand.
+name: court-booking
+
+services:
+  app:
+    image: ghcr.io/hiennt-is/court-booking-api:${IMAGE_TAG:-latest}
+    container_name: court-booking-app
+    restart: unless-stopped
+    env_file: .env
+    expose:
+      - "8080"            # reachable only from nginx inside the Docker network, not from the internet
+    mem_limit: 700m       # t3.micro has 1 GB; the JVM uses 75% of this for its heap
+    logging: &logging
+      driver: json-file
+      options:
+        max-size: "10m"   # without rotation, logs would slowly fill the disk
+        max-file: "3"
+
+  nginx:
+    image: nginx:stable-alpine
+    container_name: court-booking-nginx
+    restart: unless-stopped
+    depends_on:
+      - app
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN}   # substituted into templates/*.template by the nginx image at startup
+    volumes:
+      - ./nginx/templates:/etc/nginx/templates:ro
+      - certbot-www:/var/www/certbot:ro
+      - letsencrypt:/etc/letsencrypt:ro
+    logging: *logging
+
+  # Not started by "up": used by scripts/obtain-cert.sh and the renewal timer only.
+  certbot:
+    image: certbot/certbot
+    profiles: ["tools"]
+    volumes:
+      - certbot-www:/var/www/certbot
+      - letsencrypt:/etc/letsencrypt
+
+volumes:
+  certbot-www:
+  letsencrypt:
