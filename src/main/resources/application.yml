@@ -1,0 +1,96 @@
+server:
+  port: ${SERVER_PORT:8080}
+
+spring:
+  application:
+    name: court-booking
+
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/court_booking}
+    username: ${DB_USERNAME:court}
+    password: ${DB_PASSWORD:court}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      # Flyway owns the schema; Hibernate only checks that entities match it.
+      ddl-auto: validate
+    # Note: do NOT set hibernate.jdbc.time_zone. It also shifts LocalTime (court open/close hours)
+    # by the JVM offset, e.g. 06:00 at UTC+7 is stored as 23:00. Instant is already stored as UTC.
+
+  data:
+    web:
+      pageable:
+        # A client asking for size=1000000 gets at most 50 rows per page.
+        max-page-size: 50
+
+  servlet:
+    multipart:
+      max-file-size: 5MB      # larger uploads are rejected with 413
+      max-request-size: 6MB
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+  mail:
+    host: ${MAIL_HOST:localhost}
+    port: ${MAIL_PORT:1025}
+    properties:
+      "[mail.smtp.connectiontimeout]": 5000   # don't let a dead mail server hang a worker thread
+      "[mail.smtp.timeout]": 5000
+      "[mail.smtp.writetimeout]": 5000
+
+  task:
+    execution:
+      thread-name-prefix: async-
+      pool:
+        core-size: 2
+        max-size: 4
+        queue-capacity: 100
+
+app:
+  jwt:
+    # Base64-encoded key, at least 256 bits. The default is for local dev only;
+    # in production set JWT_SECRET (e.g. from SSM Parameter Store).
+    secret: ${JWT_SECRET:ZGV2LW9ubHktc2VjcmV0LWNoYW5nZS1tZS1pbi1wcm9kdWN0aW9uLTEyMzQ1Njc4OTA=}
+    access-token-ttl: ${JWT_ACCESS_TTL:15m}
+    refresh-token-ttl: ${JWT_REFRESH_TTL:7d}
+    cleanup-cron: "0 0 3 * * *"              # delete expired refresh tokens daily at 03:00
+  booking:
+    zone: ${BOOKING_ZONE:Asia/Ho_Chi_Minh}   # times sent by clients are read in this zone
+    max-hours: 4
+    max-days-ahead: 30
+    pending-timeout: ${BOOKING_PENDING_TIMEOUT:15m}   # unconfirmed PENDING bookings are auto-cancelled
+    expiry-check-interval: 1m
+  mail:
+    from: ${MAIL_FROM:no-reply@courtbooking.local}
+  security:
+    login:
+      max-failures-per-email-and-ip: 5   # one machine guessing one account: locks only that machine
+      max-failures-per-ip: 20            # one machine trying many emails: locks that IP
+      max-failures-per-email: 50         # many machines guessing one account: locks the email everywhere
+      window: 15m                        # failures are counted within this window
+      lock-duration: 15m
+  storage:
+    # Local folder for uploaded images (replaced by S3 in week 4).
+    local-dir: ${STORAGE_LOCAL_DIR:uploads}
+  admin:
+    # Seeded on startup if no user with this email exists.
+    email: ${ADMIN_EMAIL:admin@courtbooking.local}
+    password: ${ADMIN_PASSWORD:Admin@123}
+
+springdoc:
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  health:
+    mail:
+      # Email is non-critical (async, failures are logged). A down SMTP server must not mark the
+      # whole app DOWN, or a load balancer would take a healthy API out of service.
+      enabled: false

@@ -1,0 +1,15 @@
+# Keep the build context small and never send secrets or local data into an image
+target/
+uploads/
+.git/
+.idea/
+.vscode/
+*.iml
+*.pem
+*.key
+.env
+**/application-local.yml
+docker-compose.yml
+Dockerfile
+README.md
+PLAN.md

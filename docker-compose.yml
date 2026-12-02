@@ -1,0 +1,59 @@
+# Local development infrastructure.
+# Run: docker compose up -d
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: court-booking-db
+    environment:
+      POSTGRES_DB: court_booking
+      POSTGRES_USER: court
+      POSTGRES_PASSWORD: court
+    ports:
+      - "${DB_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U court -d court_booking"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Mailpit: a maintained drop-in replacement for MailHog (same SMTP 1025 / web 8025 ports).
+  # Every email the app sends is caught here; open http://localhost:8025 to read them.
+  mail:
+    image: axllent/mailpit:latest
+    container_name: court-booking-mail
+    ports:
+      - "1025:1025"
+      - "8025:8025"
+
+  # The app itself, built from the Dockerfile. Opt-in, so that `docker compose up -d` still starts
+  # only Postgres + Mailpit for development with `./mvnw spring-boot:run`.
+  # Run everything in containers:  docker compose --profile app up -d --build
+  app:
+    profiles: ["app"]
+    build: .
+    image: court-booking:local
+    container_name: court-booking-app
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # The image runs the "prod" profile, which has no default secrets.
+    # These values are for LOCAL use only; on AWS they come from SSM Parameter Store.
+    environment:
+      DB_URL: jdbc:postgresql://postgres:5432/court_booking   # service name, not localhost
+      DB_USERNAME: court
+      DB_PASSWORD: court
+      JWT_SECRET: ${JWT_SECRET:-bG9jYWwtZG9ja2VyLW9ubHktand0LXNlY3JldC1rZXktMTIzNDU2Nzg5MDEy}
+      ADMIN_EMAIL: admin@courtbooking.local
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-Admin@123}
+      MAIL_HOST: mail
+      MAIL_PORT: 1025
+    ports:
+      - "${APP_PORT:-8080}:8080"
+    volumes:
+      - uploads:/app/uploads
+
+volumes:
+  pgdata:
+  uploads:

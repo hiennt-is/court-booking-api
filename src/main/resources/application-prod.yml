@@ -1,0 +1,20 @@
+# Production profile: active when SPRING_PROFILES_ACTIVE=prod (the Docker image sets it).
+#
+# Secrets have NO default here. application.yml has convenient dev defaults (a known JWT key,
+# admin password Admin@123) that are public in the repository. If a production deploy forgot an
+# environment variable, the app would silently run with those: anyone could forge an ADMIN token.
+# Without a default, Spring fails at startup with "Could not resolve placeholder 'JWT_SECRET'".
+# Failing loudly is the safe behaviour.
+
+spring:
+  datasource:
+    url: ${DB_URL}
+    username: ${DB_USERNAME}
+    password: ${DB_PASSWORD}
+
+app:
+  jwt:
+    secret: ${JWT_SECRET}
+  admin:
+    email: ${ADMIN_EMAIL}
+    password: ${ADMIN_PASSWORD}
