@@ -12,17 +12,19 @@
 FROM eclipse-temurin:21-jdk AS build
 WORKDIR /workspace
 
-# 1) Only the files that describe dependencies. As long as pom.xml does not change, Docker reuses
-#    this cached layer and does not download the dependencies again on every code change.
 COPY mvnw pom.xml ./
 COPY .mvn .mvn
 # mvnw may have Windows (CRLF) line endings when checked out on Windows; Linux needs LF.
-RUN sed -i 's/\r$//' mvnw && chmod +x mvnw \
-    && ./mvnw -B -q dependency:go-offline
+RUN sed -i 's/\r$//' mvnw && chmod +x mvnw
 
-# 2) The source code. Tests already ran in CI (and need Docker themselves), so skip them here.
+# Tests already ran in CI (and need Docker themselves), so skip them here.
+# The cache mount keeps ~/.m2 between builds on the same machine, so dependencies are not
+# downloaded again on every code change. (We do not use "dependency:go-offline": it tries to
+# fetch everything, including from third-party repositories declared in library poms that
+# answer 401, which made the CI build fail.)
 COPY src src
-RUN ./mvnw -B -q package -DskipTests \
+RUN --mount=type=cache,target=/root/.m2 \
+    ./mvnw -B --no-transfer-progress package -DskipTests \
     && cp target/*.jar app.jar \
     # Split the fat jar into layers (dependencies change rarely, our code changes often)
     && java -Djarmode=tools -jar app.jar extract --layers --launcher --destination extracted
